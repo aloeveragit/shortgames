@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Bricks</title>
+<style>
+  :root{
+    --bg:#0b0d12;
+    --panel:#1a1d29;
+    --panel-border:#2c3044;
+    --text:#e8eaf0;
+    --muted:#8b90a3;
+    --accent:#5b8cff;
+  }
+  *{box-sizing:border-box;}
+  html,body{
+    margin:0;
+    height:100%;
+    background:radial-gradient(circle at 50% 0%, #171a24 0%, #0b0d12 70%);
+    color:var(--text);
+    font-family:"Segoe UI",Roboto,Arial,sans-serif;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+  }
+  .app{
+    display:flex;
+    gap:24px;
+    padding:24px;
+    align-items:flex-start;
+  }
+  .board-wrap{
+    position:relative;
+    background:var(--panel);
+    border:2px solid var(--panel-border);
+    border-radius:10px;
+    padding:8px;
+    box-shadow:0 10px 40px rgba(0,0,0,0.5);
+  }
+  canvas#board{
+    display:block;
+    background:#05070b;
+    border-radius:4px;
+  }
+  .side{
+    display:flex;
+    flex-direction:column;
+    gap:16px;
+    width:180px;
+  }
+  .panel{
+    background:var(--panel);
+    border:2px solid var(--panel-border);
+    border-radius:10px;
+    padding:14px;
+  }
+  .panel h3{
+    margin:0 0 8px 0;
+    font-size:12px;
+    letter-spacing:1px;
+    text-transform:uppercase;
+    color:var(--muted);
+  }
+  .panel .value{
+    font-size:26px;
+    font-weight:700;
+  }
+  .controls{
+    font-size:12px;
+    color:var(--muted);
+    line-height:1.6;
+  }
+  .controls b{color:var(--text);}
+  h1{
+    font-size:20px;
+    margin:0 0 12px 0;
+    letter-spacing:2px;
+    text-align:center;
+  }
+  #overlay{
+    position:absolute;
+    inset:8px;
+    background:rgba(5,7,11,0.9);
+    border-radius:4px;
+    display:none;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    text-align:center;
+    gap:12px;
+    padding:20px;
+  }
+  #overlay.show{display:flex;}
+  #overlay .title{
+    font-size:24px;
+    font-weight:700;
+  }
+  #overlay .sub{
+    font-size:13px;
+    color:var(--muted);
+    max-width:320px;
+  }
+  button{
+    background:var(--accent);
+    color:#fff;
+    border:none;
+    padding:10px 18px;
+    border-radius:6px;
+    font-size:14px;
+    font-weight:600;
+    cursor:pointer;
+  }
+  button:hover{filter:brightness(1.1);}
+  button:active{filter:brightness(0.9);}
+  .hearts{
+    font-size:20px;
+    letter-spacing:4px;
+  }
+</style>
+</head>
+<body>
+
+<div class="app">
+  <div class="board-wrap">
+    <canvas id="board" width="480" height="600"></canvas>
+    <div id="overlay" class="show">
+      <div class="title" id="overlayTitle">BRICKS</div>
+      <div class="sub" id="overlaySub">Мышь или ← → — управление платформой. Пробел — старт / запуск шара.</div>
+      <div>
+        <button id="startBtn">Старт</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="side">
+    <h1>BRICKS</h1>
+
+    <div class="panel">
+      <h3>Счёт</h3>
+      <div class="value" id="score">0</div>
+    </div>
+
+    <div class="panel">
+      <h3>Уровень</h3>
+      <div class="value" id="level">1</div>
+    </div>
+
+    <div class="panel">
+      <h3>Жизни</h3>
+      <div class="hearts" id="lives">♥♥♥</div>
+    </div>
+
+    <div class="panel controls">
+      <h3>Управление</h3>
+      <div><b>← →</b> или <b>мышь</b> — платформа</div>
+      <div><b>Пробел</b> — запуск шара</div>
+      <div><b>P</b> — пауза</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  const canvas = document.getElementById('board');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+
+  const overlay = document.getElementById('overlay');
+  const overlayTitle = document.getElementById('overlayTitle');
+  const overlaySub = document.getElementById('overlaySub');
+  const startBtn = document.getElementById('startBtn');
+  const scoreEl = document.getElementById('score');
+  const levelEl = document.getElementById('level');
+  const livesEl = document.getElementById('lives');
+
+  const PADDLE_W = 90, PADDLE_H = 12, PADDLE_Y = H - 30;
+  const BALL_R = 7;
+  const BRICK_ROWS = 5, BRICK_COLS = 8;
+  const BRICK_PAD = 6, BRICK_TOP = 60, BRICK_SIDE = 20;
+  const BRICK_W = (W - BRICK_SIDE*2 - BRICK_PAD*(BRICK_COLS-1)) / BRICK_COLS;
+  const BRICK_H = 20;
+  const ROW_COLORS = ['#ff5c5c','#ff9f43','#ffd93d','#6bcb3c','#4dd0e1'];
+  const ROW_POINTS = [50,40,30,20,10];
+
+  let paddle, ball, bricks, score, level, lives, running, paused, gameOver, won;
+  let launched = false;
+  let keys = { left:false, right:false };
+  let rafId, lastTime;
+
+  function buildBricks(){
+    const arr = [];
+    for(let r=0; r<BRICK_ROWS; r++){
+      for(let c=0; c<BRICK_COLS; c++){
+        arr.push({
+          x: BRICK_SIDE + c*(BRICK_W+BRICK_PAD),
+          y: BRICK_TOP + r*(BRICK_H+BRICK_PAD),
+          w: BRICK_W, h: BRICK_H,
+          alive: true,
+          color: ROW_COLORS[r],
+          points: ROW_POINTS[r]
+        });
+      }
+    }
+    return arr;
+  }
+
+  function resetBallAndPaddle(){
+    paddle = { x: W/2 - PADDLE_W/2, y: PADDLE_Y, w: PADDLE_W, h: PADDLE_H };
+    const speed = 4.2 + (level-1)*0.4;
+    ball = {
+      x: W/2, y: PADDLE_Y - BALL_R - 1,
+      vx: speed * (Math.random() < 0.5 ? -1 : 1) * 0.6,
+      vy: -speed,
+      speed: speed
+    };
+    launched = false;
+  }
+
+  function newGame(){
+    score = 0;
+    level = 1;
+    lives = 3;
+    bricks = buildBricks();
+    resetBallAndPaddle();
+    running = true;
+    paused = false;
+    gameOver = false;
+    won = false;
+    updateHUD();
+  }
+
+  function nextLevel(){
+    level++;
+    bricks = buildBricks();
+    resetBallAndPaddle();
+    updateHUD();
+  }
+
+  function updateHUD(){
+    scoreEl.textContent = score;
+    levelEl.textContent = level;
+    livesEl.textContent = '♥'.repeat(Math.max(0,lives)) + '♡'.repeat(Math.max(0,3-lives));
+  }
+
+  function showOverlay(title, sub, btnText){
+    overlayTitle.textContent = title;
+    overlaySub.textContent = sub;
+    startBtn.textContent = btnText;
+    overlay.classList.add('show');
+  }
+  function hideOverlay(){
+    overlay.classList.remove('show');
+  }
+
+  function loseLife(){
+    lives--;
+    updateHUD();
+    if(lives <= 0){
+      endGame(false);
+    } else {
+      resetBallAndPaddle();
+    }
+  }
+
+  function endGame(isWin){
+    gameOver = true;
+    running = false;
+    won = isWin;
+    if(isWin){
+      showOverlay('Победа!', 'Счёт: ' + score + ' — нажмите «Старт», чтобы сыграть снова', 'Заново');
+    } else {
+      showOverlay('Игра окончена', 'Счёт: ' + score + ' — нажмите «Старт», чтобы сыграть снова', 'Заново');
+    }
+  }
+
+  function togglePause(){
+    if(!running || gameOver) return;
+    paused = !paused;
+    if(paused){
+      showOverlay('Пауза', 'Нажмите «Продолжить» или P', 'Продолжить');
+    } else {
+      hideOverlay();
+    }
+  }
+
+  function movePaddle(dt){
+    const speed = 0.5 * dt;
+    if(keys.left) paddle.x -= speed;
+    if(keys.right) paddle.x += speed;
+    paddle.x = Math.max(0, Math.min(W - paddle.w, paddle.x));
+  }
+
+  function update(dt){
+    movePaddle(dt);
+
+    if(!launched){
+      ball.x = paddle.x + paddle.w/2;
+      ball.y = paddle.y - BALL_R - 1;
+      return;
+    }
+
+    const steps = Math.max(1, Math.round(dt/8));
+    const stepDt = dt/steps;
+
+    for(let s=0; s<steps; s++){
+      ball.x += ball.vx * (stepDt/16.6667);
+      ball.y += ball.vy * (stepDt/16.6667);
+
+      // walls
+      if(ball.x - BALL_R < 0){ ball.x = BALL_R; ball.vx *= -1; }
+      if(ball.x + BALL_R > W){ ball.x = W - BALL_R; ball.vx *= -1; }
+      if(ball.y - BALL_R < 0){ ball.y = BALL_R; ball.vy *= -1; }
+
+      // bottom - lose life
+      if(ball.y - BALL_R > H){
+        loseLife();
+        return;
+      }
+
+      // paddle collision
+      if(ball.vy > 0 &&
+         ball.y + BALL_R >= paddle.y &&
+         ball.y + BALL_R <= paddle.y + paddle.h + 8 &&
+         ball.x >= paddle.x - BALL_R &&
+         ball.x <= paddle.x + paddle.w + BALL_R){
+        const hitPos = (ball.x - (paddle.x + paddle.w/2)) / (paddle.w/2); // -1..1
+        const angle = hitPos * (Math.PI/3); // max 60deg
+        const sp = ball.speed;
+        ball.vx = sp * Math.sin(angle);
+        ball.vy = -Math.abs(sp * Math.cos(angle));
+        ball.y = paddle.y - BALL_R - 1;
+      }
+
+      // brick collisions
+      for(const b of bricks){
+        if(!b.alive) continue;
+        if(ball.x + BALL_R > b.x && ball.x - BALL_R < b.x + b.w &&
+           ball.y + BALL_R > b.y && ball.y - BALL_R < b.y + b.h){
+          b.alive = false;
+          score += b.points;
+          updateHUD();
+
+          // determine bounce direction based on overlap
+          const overlapLeft = (ball.x + BALL_R) - b.x;
+          const overlapRight = (b.x + b.w) - (ball.x - BALL_R);
+          const overlapTop = (ball.y + BALL_R) - b.y;
+          const overlapBottom = (b.y + b.h) - (ball.y - BALL_R);
+          const minOverlapX = Math.min(overlapLeft, overlapRight);
+          const minOverlapY = Math.min(overlapTop, overlapBottom);
+
+          if(minOverlapX < minOverlapY){
+            ball.vx *= -1;
+          } else {
+            ball.vy *= -1;
+          }
+          break;
+        }
+      }
+
+      if(bricks.every(b => !b.alive)){
+        if(level >= 5){
+          endGame(true);
+        } else {
+          nextLevel();
+        }
+        return;
+      }
+    }
+  }
+
+  function draw(){
+    ctx.clearRect(0,0,W,H);
+
+    // bricks
+    for(const b of bricks){
+      if(!b.alive) continue;
+      ctx.fillStyle = b.color;
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+      ctx.strokeRect(b.x, b.y, b.w, b.h);
+    }
+
+    // paddle
+    ctx.fillStyle = '#5b8cff';
+    ctx.fillRect(paddle.x, paddle.y, paddle.w, paddle.h);
+
+    // ball
+    ctx.beginPath();
+    ctx.fillStyle = '#e8eaf0';
+    ctx.arc(ball.x, ball.y, BALL_R, 0, Math.PI*2);
+    ctx.fill();
+  }
+
+  function loop(timestamp){
+    if(!lastTime) lastTime = timestamp;
+    const dt = Math.min(40, timestamp - lastTime);
+    lastTime = timestamp;
+
+    if(running && !paused && !gameOver){
+      update(dt);
+    }
+    draw();
+    rafId = requestAnimationFrame(loop);
+  }
+
+  function startGame(){
+    newGame();
+    hideOverlay();
+    lastTime = null;
+  }
+
+  function launchBall(){
+    if(running && !paused && !gameOver && !launched){
+      launched = true;
+    }
+  }
+
+  startBtn.addEventListener('click', ()=>{
+    if(paused){
+      togglePause();
+    } else {
+      startGame();
+    }
+  });
+
+  document.addEventListener('keydown', (e)=>{
+    if(e.code === 'Space'){
+      e.preventDefault();
+      if(!running || gameOver){
+        startGame();
+        return;
+      }
+      if(paused) return;
+      launchBall();
+      return;
+    }
+    if(e.key === 'p' || e.key === 'P'){
+      togglePause();
+      return;
+    }
+    if(e.key === 'ArrowLeft'){ keys.left = true; }
+    if(e.key === 'ArrowRight'){ keys.right = true; }
+  });
+
+  document.addEventListener('keyup', (e)=>{
+    if(e.key === 'ArrowLeft'){ keys.left = false; }
+    if(e.key === 'ArrowRight'){ keys.right = false; }
+  });
+
+  canvas.addEventListener('mousemove', (e)=>{
+    if(!running || paused || gameOver) return;
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = W / rect.width;
+    const x = (e.clientX - rect.left) * scaleX;
+    paddle.x = Math.max(0, Math.min(W - paddle.w, x - paddle.w/2));
+  });
+
+  canvas.addEventListener('click', ()=>{
+    if(!running || gameOver){ startGame(); return; }
+    if(!paused) launchBall();
+  });
+
+  // initial static state
+  paddle = { x: W/2 - PADDLE_W/2, y: PADDLE_Y, w: PADDLE_W, h: PADDLE_H };
+  ball = { x: W/2, y: PADDLE_Y - BALL_R - 1, vx:0, vy:0, speed:4.2 };
+  bricks = buildBricks();
+  score = 0; level = 1; lives = 3;
+  running = false; paused = false; gameOver = false;
+  updateHUD();
+  draw();
+  rafId = requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
